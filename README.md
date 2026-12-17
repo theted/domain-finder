@@ -2,6 +2,8 @@
 
 Describe what you're naming and get name ideas, each checked for a free domain while you watch.
 
+![A finished search: a shortlist of name ideas, each with its .com, .io, .ai and .se domains marked free or taken](docs/screenshot.png)
+
 - **Names** come from OpenAI (`gpt-6-luna` by default), streamed as structured output so the first
   names show up within a second or two.
 - **Availability** comes from the registries' public [RDAP] servers, found through IANA's bootstrap
