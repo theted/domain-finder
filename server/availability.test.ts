@@ -56,9 +56,45 @@ describe("availability", () => {
     expect(fetch).toHaveBeenCalledTimes(1); // only the bootstrap
   });
 
-  it("falls back to DNS when the registry errors", async () => {
-    const { check } = setup({ "flaky.com": 503 });
-    expect(await check("flaky", "com")).toMatchObject({ status: "available", certain: false });
+  it("still calls a name taken when the registry errors but DNS resolves", async () => {
+    const { check } = setup({ "flaky.com": 503 }, { "flaky.com": "resolves" });
+    expect(await check("flaky", "com")).toMatchObject({ status: "taken", certain: true });
+  });
+
+  it.each([429, 500, 502, 503])("never calls a name free when the registry answers %i", async (status) => {
+    const { check } = setup({ "flaky.com": status });
+    expect(await check("flaky", "com")).toMatchObject({ status: "unknown", certain: false });
+  });
+
+  it("reports unknown when the registry request fails outright", async () => {
+    const fetch = vi.fn(async (input: string | URL | Request) => {
+      if (String(input).includes("data.iana.org")) return Response.json(bootstrap);
+      throw new TypeError("fetch failed");
+    });
+    const resolveNs = vi.fn(async () => {
+      throw dnsError("ENOTFOUND");
+    });
+    const check = createAvailabilityChecker({ fetch, resolveNs });
+    expect(await check("down", "com")).toMatchObject({ status: "unknown", certain: false });
+  });
+
+  it("reports unknown when the registry times out", async () => {
+    const fetch = vi.fn(async (input: string | URL | Request) => {
+      if (String(input).includes("data.iana.org")) return Response.json(bootstrap);
+      throw new DOMException("timed out", "TimeoutError");
+    });
+    const resolveNs = vi.fn(async () => {
+      throw dnsError("ENOTFOUND");
+    });
+    const check = createAvailabilityChecker({ fetch, resolveNs });
+    expect(await check("slow", "com")).toMatchObject({ status: "unknown", certain: false });
+  });
+
+  it("does not cache unknown results", async () => {
+    const { check, fetch } = setup({ "flaky.com": 429 });
+    await check("flaky", "com");
+    await check("flaky", "com");
+    expect(fetch).toHaveBeenCalledTimes(3); // bootstrap + two RDAP tries
   });
 
   it("reports unknown when neither source answers", async () => {

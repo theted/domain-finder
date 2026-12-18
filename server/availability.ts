@@ -24,7 +24,7 @@ type Deps = {
   now?: () => number;
 };
 
-type RdapVerdict = "registered" | "not-found" | "error";
+type RdapVerdict = "registered" | "not-found" | "error" | "unsupported";
 type DnsVerdict = "resolves" | "nxdomain" | "error";
 
 const createLimiter = (max: number) => {
@@ -127,7 +127,9 @@ export const createAvailabilityChecker = ({
 
     const servers = await loadBootstrap();
     const base = servers.get(tld) ?? UNLISTED_RDAP[tld];
-    const rdap = base ? await rdapLookup(base, domain) : "error";
+    // "unsupported": the ending has no RDAP server, so DNS alone is all there is. "error": the registry
+    // should have answered (429, 5xx, timeout, network) and did not, which must never read as free.
+    const rdap = base ? await rdapLookup(base, domain) : "unsupported";
     if (rdap === "registered") return result("taken", true);
 
     const dnsVerdict = await dnsLookup(domain);
@@ -135,7 +137,7 @@ export const createAvailabilityChecker = ({
     // A registry 404 is authoritative. Without one, an unresolvable name is
     // only probably free: it could be registered but parked without DNS.
     if (rdap === "not-found") return result("available", true);
-    if (dnsVerdict === "nxdomain") return result("available", false);
+    if (dnsVerdict === "nxdomain" && rdap === "unsupported") return result("available", false);
     return result("unknown", false);
   };
 

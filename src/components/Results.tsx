@@ -63,6 +63,7 @@ export const Results = (props: Props) => {
   const searching = status === "searching";
   const withFree = entries.filter((entry) => freeDomains(entry).length > 0).length;
   const anyUncertain = entries.some((entry) => freeDomains(entry).some((result) => !result.certain));
+  const anyUnknown = entries.some((entry) => entry.tlds.some((tld) => entry.domains[tld]?.status === "unknown"));
   const hidden = onlyFree ? entries.filter((entry) => isSettled(entry) && !freeDomains(entry).length).length : 0;
   const placeholders = searching && generating ? (entries.length ? 1 : 3) : 0;
   const summary = `${plural(entries.length, "name")}, ${withFree} with a free domain`;
@@ -93,6 +94,7 @@ export const Results = (props: Props) => {
         <span className="domain is-free">free to register</span>
         {anyUncertain && <span className="domain is-free is-maybe">probably free</span>}
         <span className="domain is-taken">taken</span>
+        {anyUnknown && <span className="domain is-unknown">couldn't check</span>}
       </p>
 
       <p className="sr-only" aria-live="polite">
