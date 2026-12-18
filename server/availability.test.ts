@@ -90,6 +90,27 @@ describe("availability", () => {
     expect(await check("slow", "com")).toMatchObject({ status: "unknown", certain: false });
   });
 
+  it("reports unknown, then recovers, when the IANA bootstrap is down", async () => {
+    let up = false;
+    const fetch = vi.fn(async (input: string | URL | Request) => {
+      if (String(input).includes("data.iana.org")) {
+        if (!up) throw new TypeError("fetch failed");
+        return Response.json(bootstrap);
+      }
+      return new Response("{}", { status: 404 });
+    });
+    const resolveNs = vi.fn(async () => {
+      throw dnsError("ENOTFOUND");
+    });
+    let clock = 0;
+    const check = createAvailabilityChecker({ fetch, resolveNs, now: () => clock });
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    expect(await check("fresh", "com")).toMatchObject({ status: "unknown", certain: false });
+    up = true;
+    clock += 24 * 3600 * 1000;
+    expect(await check("fresh", "com")).toMatchObject({ status: "available", certain: true });
+  });
+
   it("does not cache unknown results", async () => {
     const { check, fetch } = setup({ "flaky.com": 429 });
     await check("flaky", "com");

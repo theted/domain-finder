@@ -53,6 +53,7 @@ export const createAvailabilityChecker = ({
   now = Date.now,
 }: Deps = {}) => {
   let bootstrap: { servers: Map<string, string>; expires: number } | null = null;
+  let bootstrapLoaded = false; // has IANA's list ever loaded? If not, a missing ending proves nothing
   let bootstrapLoading: Promise<Map<string, string>> | null = null;
   const limiters = new Map<string, ReturnType<typeof createLimiter>>();
   const cache = new Map<string, { result: DomainResult; expires: number }>();
@@ -70,6 +71,7 @@ export const createAvailabilityChecker = ({
           if (url) for (const tld of tlds) servers.set(tld.toLowerCase(), url);
         }
         bootstrap = { servers, expires: now() + BOOTSTRAP_TTL_MS };
+        bootstrapLoaded = true;
       } catch (error) {
         console.warn("RDAP bootstrap unavailable, using DNS only for now:", (error as Error).message);
         bootstrap = { servers: bootstrap?.servers ?? new Map(), expires: now() + BOOTSTRAP_RETRY_MS };
@@ -129,7 +131,7 @@ export const createAvailabilityChecker = ({
     const base = servers.get(tld) ?? UNLISTED_RDAP[tld];
     // "unsupported": the ending has no RDAP server, so DNS alone is all there is. "error": the registry
     // should have answered (429, 5xx, timeout, network) and did not, which must never read as free.
-    const rdap = base ? await rdapLookup(base, domain) : "unsupported";
+    const rdap = base ? await rdapLookup(base, domain) : bootstrapLoaded ? "unsupported" : "error";
     if (rdap === "registered") return result("taken", true);
 
     const dnsVerdict = await dnsLookup(domain);
