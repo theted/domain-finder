@@ -1,13 +1,16 @@
+# Overridable so AWS builds can pull the same image from ECR Public.
+ARG NODE_IMAGE=node:26-alpine
+
 # The browser bundle is built here; at runtime Node runs the TypeScript server
 # directly (type stripping), so there is no server build step.
-FROM node:26-alpine AS build
+FROM ${NODE_IMAGE} AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
 COPY . .
 RUN npx vite build
 
-FROM node:26-alpine
+FROM ${NODE_IMAGE}
 WORKDIR /app
 ENV NODE_ENV=production HOST=0.0.0.0 PORT=5000
 COPY package.json package-lock.json ./

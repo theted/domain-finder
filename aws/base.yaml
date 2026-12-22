@@ -1,0 +1,325 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  domain-finder AWS lab, part 1 of 2. The parts that cost next to nothing and stay up between
+  sessions: budget, image registry, roles, certificate, build project and pipeline.
+  runtime.yaml holds everything billed by the hour.
+
+Metadata:
+  AWSToolsMetrics:
+    AWSAgentToolkit: aws-cloudformation@3
+
+Parameters:
+  ConnectionArn:
+    Type: String
+    Description: The CodeConnections connection to GitHub. It must already be AVAILABLE.
+  RepositoryId:
+    Type: String
+    Default: theted/domain-finder
+  BranchName:
+    Type: String
+    Default: aws-lab
+    Description: Pushes to this branch start the pipeline. Not master, which deploys to the EC2 box.
+  DomainName:
+    Type: String
+    Default: domains-lab.sundbergsolutions.se
+  HostedZoneId:
+    Type: AWS::Route53::HostedZone::Id
+  AlertEmail:
+    Type: String
+    Description: Where budget alerts go.
+  MonthlyBudgetUsd:
+    Type: Number
+    Default: 10
+
+Resources:
+  # ---------------------------------------------------------------- Money
+  Budget:
+    Type: AWS::Budgets::Budget
+    Properties:
+      Budget:
+        BudgetName: !Sub "${AWS::StackName}-monthly"
+        BudgetType: COST
+        TimeUnit: MONTHLY
+        BudgetLimit: { Amount: !Ref MonthlyBudgetUsd, Unit: USD }
+        # Only what the lab uses and the rest of the account doesn't: a budget for the whole
+        # account would be exceeded by the EC2 box alone. Public IPv4 addresses are billed under
+        # VPC together with the box's own, so they are not counted here.
+        CostFilters:
+          Service:
+            - Amazon Elastic Load Balancing
+            - Amazon Elastic Container Service
+            - Amazon EC2 Container Registry (ECR)
+            - AWS CodePipeline
+            - CodeBuild
+      NotificationsWithSubscribers:
+        - Notification: { NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 50 }
+          Subscribers: [{ SubscriptionType: EMAIL, Address: !Ref AlertEmail }]
+        - Notification: { NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 100 }
+          Subscribers: [{ SubscriptionType: EMAIL, Address: !Ref AlertEmail }]
+
+  # ---------------------------------------------------------------- Images, artifacts, logs
+  Repository:
+    Type: AWS::ECR::Repository
+    Properties:
+      RepositoryName: domain-finder-lab
+      # A tag always means the same image, so a rollback really gets the old version back.
+      ImageTagMutability: IMMUTABLE
+      ImageScanningConfiguration: { ScanOnPush: true }
+      EmptyOnDelete: true
+      LifecyclePolicy:
+        LifecyclePolicyText: |
+          {"rules": [{"rulePriority": 1, "description": "Keep the ten newest images",
+            "selection": {"tagStatus": "any", "countType": "imageCountMoreThan", "countNumber": 10},
+            "action": {"type": "expire"}}]}
+
+  ArtifactBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration:
+        { BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true }
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 }
+      # Copies of what is already in git and ECR, so they expire and need no versioning.
+      LifecycleConfiguration:
+        Rules: [{ Id: expire, Status: Enabled, ExpirationInDays: 14 }]
+
+  ArtifactBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref ArtifactBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Deny
+            Principal: "*"
+            Action: s3:*
+            Resource: [!GetAtt ArtifactBucket.Arn, !Sub "${ArtifactBucket.Arn}/*"]
+            Condition: { Bool: { aws:SecureTransport: "false" } }
+
+  # Lives here rather than in runtime.yaml so the logs of a broken version survive "lab.sh down".
+  AppLogs:
+    Type: AWS::Logs::LogGroup
+    Properties: { LogGroupName: /domain-finder-lab/app, RetentionInDays: 7 }
+
+  BuildLogs:
+    Type: AWS::Logs::LogGroup
+    Properties: { LogGroupName: /domain-finder-lab/build, RetentionInDays: 7 }
+
+  # Free. The stack waits here until the DNS record it adds has proved the domain is yours.
+  Certificate:
+    Type: AWS::CertificateManager::Certificate
+    Properties:
+      DomainName: !Ref DomainName
+      ValidationMethod: DNS
+      DomainValidationOptions:
+        - { DomainName: !Ref DomainName, HostedZoneId: !Ref HostedZoneId }
+
+  # ---------------------------------------------------------------- Roles: one per service
+  # Used by the ECS agent to pull the image and write logs. The app itself never calls AWS, so
+  # there is deliberately no task role.
+  TaskExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: ecs-tasks.amazonaws.com }
+            Action: sts:AssumeRole
+            Condition: { StringEquals: { aws:SourceAccount: !Ref AWS::AccountId } }
+      ManagedPolicyArns:
+        - !Sub "arn:${AWS::Partition}:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy"
+
+  CodeDeployRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: codedeploy.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub "arn:${AWS::Partition}:iam::aws:policy/AWSCodeDeployRoleForECS"
+
+  BuildRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: codebuild.amazonaws.com }
+            Action: sts:AssumeRole
+            Condition: { StringEquals: { aws:SourceAccount: !Ref AWS::AccountId } }
+      Policies:
+        - PolicyName: build
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !GetAtt BuildLogs.Arn
+              - Effect: Allow
+                Action: [s3:GetObject, s3:GetObjectVersion, s3:PutObject]
+                Resource: !Sub "${ArtifactBucket.Arn}/*"
+              - Effect: Allow
+                Action: ecr:GetAuthorizationToken # cannot be limited to one repository
+                Resource: "*"
+              - Effect: Allow
+                Action:
+                  - ecr:BatchCheckLayerAvailability
+                  - ecr:BatchGetImage
+                  - ecr:CompleteLayerUpload
+                  - ecr:GetDownloadUrlForLayer
+                  - ecr:InitiateLayerUpload
+                  - ecr:PutImage
+                  - ecr:UploadLayerPart
+                Resource: !GetAtt Repository.Arn
+
+  PipelineRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: codepipeline.amazonaws.com }
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: pipeline
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: [s3:GetObject, s3:GetObjectVersion, s3:PutObject]
+                Resource: !Sub "${ArtifactBucket.Arn}/*"
+              - Effect: Allow
+                Action: [s3:GetBucketVersioning, s3:GetBucketAcl, s3:GetBucketLocation]
+                Resource: !GetAtt ArtifactBucket.Arn
+              - Effect: Allow
+                Action: [codeconnections:UseConnection, codestar-connections:UseConnection]
+                Resource: !Ref ConnectionArn
+              - Effect: Allow
+                Action: [codebuild:StartBuild, codebuild:BatchGetBuilds]
+                Resource: !GetAtt BuildProject.Arn
+              - Effect: Allow
+                Action:
+                  - codedeploy:CreateDeployment
+                  - codedeploy:GetApplication
+                  - codedeploy:GetApplicationRevision
+                  - codedeploy:GetDeployment
+                  - codedeploy:GetDeploymentConfig
+                  - codedeploy:RegisterApplicationRevision
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:codedeploy:${AWS::Region}:${AWS::AccountId}:application:${DeployApplication}"
+                  - !Sub "arn:${AWS::Partition}:codedeploy:${AWS::Region}:${AWS::AccountId}:deploymentgroup:${DeployApplication}/*"
+                  - !Sub "arn:${AWS::Partition}:codedeploy:${AWS::Region}:${AWS::AccountId}:deploymentconfig:*"
+              - Effect: Allow
+                Action: [ecs:RegisterTaskDefinition, ecs:TagResource]
+                Resource: "*"
+              # Whoever starts a task with a role must be allowed to hand that role over. Naming
+              # the one role stops the pipeline from starting a task as an administrator.
+              - Effect: Allow
+                Action: iam:PassRole
+                Resource: !GetAtt TaskExecutionRole.Arn
+                Condition:
+                  StringEquals: { iam:PassedToService: [ecs.amazonaws.com, ecs-tasks.amazonaws.com] }
+
+  # ---------------------------------------------------------------- Build and pipeline
+  BuildProject:
+    Type: AWS::CodeBuild::Project
+    Properties:
+      Name: domain-finder-lab
+      ServiceRole: !GetAtt BuildRole.Arn
+      Source: { Type: CODEPIPELINE, BuildSpec: aws/buildspec.yml }
+      Artifacts: { Type: CODEPIPELINE }
+      TimeoutInMinutes: 15
+      LogsConfig:
+        CloudWatchLogs: { Status: ENABLED, GroupName: !Ref BuildLogs }
+      Environment:
+        Type: LINUX_CONTAINER
+        ComputeType: BUILD_GENERAL1_SMALL # the size with 100 free minutes a month
+        Image: aws/codebuild/amazonlinux-x86_64-standard:6.0
+        PrivilegedMode: true # needed to run Docker inside the build
+        EnvironmentVariables:
+          - { Name: REPOSITORY_URI, Value: !GetAtt Repository.RepositoryUri }
+          - { Name: EXECUTION_ROLE_ARN, Value: !GetAtt TaskExecutionRole.Arn }
+          - { Name: LOG_GROUP, Value: !Ref AppLogs }
+
+  DeployApplication:
+    Type: AWS::CodeDeploy::Application
+    Properties: { ApplicationName: domain-finder-lab, ComputePlatform: ECS }
+
+  Pipeline:
+    Type: AWS::CodePipeline::Pipeline
+    DependsOn: ArtifactBucketPolicy
+    Properties:
+      Name: domain-finder-lab
+      PipelineType: V2
+      # While the runtime is down only the newest build waits for it; older ones are dropped.
+      ExecutionMode: SUPERSEDED
+      RoleArn: !GetAtt PipelineRole.Arn
+      ArtifactStore: { Type: S3, Location: !Ref ArtifactBucket }
+      # Nothing to deploy to until runtime.yaml is up. "lab.sh up" and "down" flip this.
+      DisableInboundStageTransitions:
+        - { StageName: Deploy, Reason: The runtime stack is down. Run lab.sh up }
+      Stages:
+        - Name: Source
+          Actions:
+            - Name: GitHub
+              ActionTypeId: { Category: Source, Owner: AWS, Provider: CodeStarSourceConnection, Version: "1" }
+              Configuration:
+                ConnectionArn: !Ref ConnectionArn
+                FullRepositoryId: !Ref RepositoryId
+                BranchName: !Ref BranchName
+              OutputArtifacts: [{ Name: Source }]
+        - Name: Build
+          Actions:
+            - Name: TestAndBuildImage
+              ActionTypeId: { Category: Build, Owner: AWS, Provider: CodeBuild, Version: "1" }
+              Configuration: { ProjectName: !Ref BuildProject }
+              InputArtifacts: [{ Name: Source }]
+              OutputArtifacts: [{ Name: Build }]
+        - Name: Deploy
+          Actions:
+            - Name: BlueGreen
+              ActionTypeId: { Category: Deploy, Owner: AWS, Provider: CodeDeployToECS, Version: "1" }
+              Configuration:
+                ApplicationName: !Ref DeployApplication
+                DeploymentGroupName: domain-finder-lab # created by runtime.yaml
+                TaskDefinitionTemplateArtifact: Build
+                TaskDefinitionTemplatePath: taskdef.json
+                AppSpecTemplateArtifact: Build
+                AppSpecTemplatePath: appspec.yaml
+                Image1ArtifactName: Build # reads imageDetail.json ...
+                Image1ContainerName: IMAGE1_NAME # ... and fills in <IMAGE1_NAME> in taskdef.json
+              InputArtifacts: [{ Name: Build }]
+
+Outputs:
+  ArtifactBucketName: { Value: !Ref ArtifactBucket }
+  RepositoryUri:
+    Value: !GetAtt Repository.RepositoryUri
+    Export: { Name: !Sub "${AWS::StackName}-RepositoryUri" }
+  CertificateArn:
+    Value: !Ref Certificate
+    Export: { Name: !Sub "${AWS::StackName}-CertificateArn" }
+  DomainName:
+    Value: !Ref DomainName
+    Export: { Name: !Sub "${AWS::StackName}-DomainName" }
+  HostedZoneId:
+    Value: !Ref HostedZoneId
+    Export: { Name: !Sub "${AWS::StackName}-HostedZoneId" }
+  TaskExecutionRoleArn:
+    Value: !GetAtt TaskExecutionRole.Arn
+    Export: { Name: !Sub "${AWS::StackName}-TaskExecutionRoleArn" }
+  CodeDeployRoleArn:
+    Value: !GetAtt CodeDeployRole.Arn
+    Export: { Name: !Sub "${AWS::StackName}-CodeDeployRoleArn" }
+  LogGroupName:
+    Value: !Ref AppLogs
+    Export: { Name: !Sub "${AWS::StackName}-LogGroupName" }
+  DeployApplicationName:
+    Value: !Ref DeployApplication
+    Export: { Name: !Sub "${AWS::StackName}-DeployApplicationName" }

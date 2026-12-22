@@ -1,0 +1,10 @@
+# Tells CodeDeploy which container gets the traffic. CodePipeline fills in <TASK_DEFINITION>.
+version: 0.0
+Resources:
+  - TargetService:
+      Type: AWS::ECS::Service
+      Properties:
+        TaskDefinition: <TASK_DEFINITION>
+        LoadBalancerInfo:
+          ContainerName: app
+          ContainerPort: 5000

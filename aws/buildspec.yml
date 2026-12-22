@@ -1,0 +1,27 @@
+# What CodeBuild runs: the same checks as .github/workflows/ci.yml, then the image, then the three
+# files the Deploy stage needs. REPOSITORY_URI, EXECUTION_ROLE_ARN and LOG_GROUP come from base.yaml.
+version: 0.2
+
+env:
+  variables:
+    # Amazon's copy of the official image. Docker Hub limits pulls per IP address, and CodeBuild
+    # shares its addresses with everyone else.
+    NODE_IMAGE: public.ecr.aws/docker/library/node:26-alpine
+
+phases:
+  pre_build:
+    commands:
+      # Commit plus build number: tags are immutable, so rebuilding a commit needs a new one.
+      - export IMAGE_TAG="$(echo "$CODEBUILD_RESOLVED_SOURCE_VERSION" | cut -c1-12)-$CODEBUILD_BUILD_NUMBER"
+      - aws ecr get-login-password | docker login --username AWS --password-stdin "${REPOSITORY_URI%%/*}"
+  build:
+    # All in one phase, because post_build also runs when build has failed.
+    commands:
+      - docker run --rm -v "$PWD:/app" -w /app "$NODE_IMAGE" sh -c "npm ci && npm run lint && npm run typecheck && npm test"
+      - docker build --build-arg NODE_IMAGE="$NODE_IMAGE" -t "$REPOSITORY_URI:$IMAGE_TAG" .
+      - docker push "$REPOSITORY_URI:$IMAGE_TAG"
+      - sh aws/render.sh deploy
+
+artifacts:
+  base-directory: deploy
+  files: ["**/*"]

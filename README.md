@@ -73,5 +73,8 @@ Deploys to **domains.sundbergsolutions.se**, on the shared EC2 box, following th
 - Search limits, the availability cache and the RDAP bootstrap live in memory, so a restart resets
   them. That's fine for a single container. There's no Redis or database.
 
+An AWS version of the same deploy (CodePipeline, ECS on Fargate, blue/green) lives in
+[`aws/`](aws/README.md) as a learning lab. It is separate from the real site.
+
 [RDAP]: https://www.icann.org/rdap
 [Hono]: https://hono.dev
