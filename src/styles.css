@@ -900,3 +900,5 @@ a.domain.is-taken:hover { background: #e8e0eb; transform: translateY(-1px); }
   .domains { gap: 6px; }
   .domain { font-size: 0.8125rem; }
 }
+
+.own-message { grid-column: 1 / -1; }

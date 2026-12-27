@@ -8,6 +8,7 @@ import {
   MAX_OWN_NAMES,
   MAX_TLDS,
   TLDS,
+  toLabel,
   type Feel,
   type Tld,
 } from "../../shared/domain.ts";
@@ -34,6 +35,7 @@ export const SearchForm = ({ busy, checkingOwn, error, onSearch, onStop, onCheck
   const [example, setExample] = useState(() => Math.floor(Math.random() * EXAMPLES.length));
   const [ownNames, setOwnNames] = useState("");
   const [hint, setHint] = useState<string | null>(null);
+  const [ownHint, setOwnHint] = useState<string | null>(null);
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -52,8 +54,15 @@ export const SearchForm = ({ busy, checkingOwn, error, onSearch, onStop, onCheck
       .filter(Boolean)
       .slice(0, MAX_OWN_NAMES);
     if (!names.length) return;
-    onCheckOwn(names, tlds);
-    setOwnNames("");
+    // Say which ones can't be checked, and leave them in the box, instead of dropping them.
+    const unusable = names.filter((name) => toLabel(name) === null);
+    setOwnHint(
+      unusable.length
+        ? `Can't check ${unusable.join(", ")}. Use one name each, in letters a–z (or å, ä, ö, é…), digits and inner hyphens.`
+        : null,
+    );
+    if (unusable.length < names.length) onCheckOwn(names.filter((name) => toLabel(name) !== null), tlds);
+    setOwnNames(unusable.join(" "));
   };
 
   const fillExample = () => {
@@ -195,6 +204,11 @@ export const SearchForm = ({ busy, checkingOwn, error, onSearch, onStop, onCheck
             )}
           </button>
         </div>
+        {ownHint && (
+          <p className="form-message own-message" role="alert">
+            {ownHint}
+          </p>
+        )}
       </form>
     </div>
   );

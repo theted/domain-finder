@@ -54,17 +54,30 @@ export type HealthResponse = {
   model: string;
 };
 
-// A name is the second-level label of a domain: lowercase letters, digits and
-// inner hyphens, at most 63 characters. Returns null when nothing usable is left.
+// Letters that Unicode doesn't split into a base letter and an accent, spelled the usual way.
+const SPELLED: Record<string, string> = { ø: "o", æ: "ae", œ: "oe", ß: "ss", đ: "d", ð: "d", ł: "l", þ: "th", ı: "i" };
+
+// A name is the second-level label of a domain: lowercase letters, digits and inner hyphens,
+// at most 63 characters. A pasted address is read down to that label. Returns null rather than
+// guess: whatever comes back gets checked and may be shown as free, so it must be the name meant.
 export const toLabel = (input: string): string | null => {
-  const label = input
+  const text = input
     .normalize("NFKD")
     .replace(/[̀-ͯ]/g, "")
     .toLowerCase()
-    .replace(/\.[a-z]{2,}$/, "")
-    .replace(/[^a-z0-9-]/g, "")
-    .replace(/^-+|-+$/g, "");
-  return label.length >= 2 && label.length <= 63 ? label : null;
+    .trim()
+    .replace(/^[a-z]+:\/\//, "")
+    .replace(/[/?#].*$/, "")
+    .replace(/^www\./, "")
+    .replace(/(\.(ac|co|com|net|org))?\.[a-z]{2,}$/, "")
+    .replace(/\.(\s+|$)/g, "")
+    .replace(/[øæœßđðłþı]/g, (letter) => SPELLED[letter]!);
+  // A dot left over is a subdomain, and a letter outside a-z is a name we can't spell.
+  if (text.includes(".") || /(?![a-z])\p{L}/u.test(text)) return null;
+
+  const label = text.replace(/[^a-z0-9-]/g, "").replace(/^-+|-+$/g, "");
+  // "--" in third and fourth place is reserved (punycode), so no registry will sell it.
+  return label.length >= 2 && label.length <= 63 && label.slice(2, 4) !== "--" ? label : null;
 };
 
 export const isTld = (value: string): value is Tld => (TLDS as readonly string[]).includes(value);
