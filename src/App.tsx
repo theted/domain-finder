@@ -71,7 +71,9 @@ export const App = () => {
         <SearchForm
           busy={names.status === "searching"}
           checkingOwn={names.checkingOwn}
-          error={names.error}
+          // With a list on screen the message belongs beside it, where you're looking.
+          error={names.entries.length || names.status === "searching" ? null : names.error}
+          step={names.status === "searching" ? "check" : "brief"}
           onSearch={search}
           onStop={names.stop}
           onCheckOwn={(list, tlds) => void names.checkOwn(list, tlds)}
@@ -85,6 +87,9 @@ export const App = () => {
           generating={names.generating}
           canSearchMore={names.query !== null && names.entries.length > 0}
           onMore={names.more}
+          error={names.entries.length || names.status === "searching" ? names.error : null}
+          checkingOwn={names.checkingOwn}
+          onCheckAgain={(name, tlds) => void names.checkOwn([name], tlds)}
           isSaved={saved.isSaved}
           onToggleSaved={saved.toggle}
         />

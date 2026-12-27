@@ -9,6 +9,16 @@ type Props = {
   onRemove: (name: string) => void;
 };
 
+// Availability goes stale, so a saved "free" says when it was true.
+const age = (item: SavedName) => {
+  const free = item.domains.filter((d) => d.status === "available");
+  if (!free.length) return null;
+  const oldest = Math.min(...free.map((d) => d.checkedAt ?? 0));
+  if (!oldest) return "Checked a while ago. Check again before you count on it.";
+  const days = Math.floor((Date.now() - oldest) / 86_400_000);
+  return days < 1 ? "Checked today" : days === 1 ? "Checked yesterday" : `Checked ${days} days ago`;
+};
+
 export const SavedDialog = ({ open, items, onClose, onRemove }: Props) => {
   const ref = useRef<HTMLDialogElement>(null);
   const [copied, setCopied] = useState(false);
@@ -72,6 +82,7 @@ export const SavedDialog = ({ open, items, onClose, onRemove }: Props) => {
                       </li>
                     ))}
                   </ul>
+                  {age(item) && <p className="saved-age">{age(item)}</p>}
                 </li>
               ))}
             </ul>

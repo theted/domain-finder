@@ -8,6 +8,7 @@ import {
   MAX_OWN_NAMES,
   MAX_TLDS,
   TLDS,
+  toLabel,
   type Feel,
   type Tld,
 } from "../../shared/domain.ts";
@@ -19,14 +20,17 @@ type Props = {
   busy: boolean;
   checkingOwn: boolean;
   error: string | null;
+  step: "brief" | "check";
   onSearch: (query: Query) => void;
   onStop: () => void;
   onCheckOwn: (names: string[], tlds: Tld[]) => void;
 };
 
+const STEPS = ["Describe", "Shape", "Check domains"];
+
 const toggle = <T,>(list: T[], value: T) => (list.includes(value) ? list.filter((v) => v !== value) : [...list, value]);
 
-export const SearchForm = ({ busy, checkingOwn, error, onSearch, onStop, onCheckOwn }: Props) => {
+export const SearchForm = ({ busy, checkingOwn, error, step, onSearch, onStop, onCheckOwn }: Props) => {
   const id = useId();
   const [description, setDescription] = useState("");
   const [feels, setFeels] = useState<Feel[]>([]);
@@ -34,6 +38,7 @@ export const SearchForm = ({ busy, checkingOwn, error, onSearch, onStop, onCheck
   const [example, setExample] = useState(() => Math.floor(Math.random() * EXAMPLES.length));
   const [ownNames, setOwnNames] = useState("");
   const [hint, setHint] = useState<string | null>(null);
+  const [ownHint, setOwnHint] = useState<string | null>(null);
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -52,8 +57,15 @@ export const SearchForm = ({ busy, checkingOwn, error, onSearch, onStop, onCheck
       .filter(Boolean)
       .slice(0, MAX_OWN_NAMES);
     if (!names.length) return;
-    onCheckOwn(names, tlds);
-    setOwnNames("");
+    // Say which ones can't be checked, and leave them in the box, instead of dropping them.
+    const unusable = names.filter((name) => toLabel(name) === null);
+    setOwnHint(
+      unusable.length
+        ? `Can't check ${unusable.join(", ")}. Type just the name: letters a–z (or å, ä, ö, é…), digits and inner hyphens.`
+        : null,
+    );
+    if (unusable.length < names.length) onCheckOwn(names.filter((name) => toLabel(name) !== null), tlds);
+    setOwnNames(unusable.join(" "));
   };
 
   const fillExample = () => {
@@ -64,20 +76,29 @@ export const SearchForm = ({ busy, checkingOwn, error, onSearch, onStop, onCheck
 
   const message = hint ?? error;
 
+  // Where you are in the brief: describing, then choosing, then watching the checks.
+  const current = step === "check" ? 2 : description.trim().length < DESCRIPTION_MIN ? 0 : 1;
+
   return (
     <div className="search">
       <form className="search-form" onSubmit={submit} noValidate>
         <div className="pipeline">
           <span className="pipeline-label">Your naming brief</span>
           <ol aria-label="Name search steps">
-            <li className="is-current"><span>1</span> Describe</li>
-            <li><span>2</span> Shape the feel</li>
-            <li><span>3</span> Check domains</li>
+            {STEPS.map((label, i) => (
+              <li
+                key={label}
+                className={i === current ? "is-current" : i < current ? "is-done" : undefined}
+                aria-current={i === current ? "step" : undefined}
+              >
+                <span aria-hidden="true">{i < current ? "✓" : i + 1}</span> {label}
+              </li>
+            ))}
           </ol>
         </div>
         <div className="field">
           <div className="field-head">
-            <label className="step-label" htmlFor={`${id}-description`}>What are you naming?</label>
+            <label htmlFor={`${id}-description`}>What are you naming?</label>
             <button type="button" className="text-button" onClick={fillExample}>
               Try an example
             </button>
@@ -101,7 +122,7 @@ export const SearchForm = ({ busy, checkingOwn, error, onSearch, onStop, onCheck
 
         <fieldset className="field">
           <legend>
-            <span className="step-number" aria-hidden="true">02</span>Feel <span className="hint">up to {MAX_FEELS}, optional</span>
+            Feel <span className="hint">up to {MAX_FEELS}, optional</span>
           </legend>
           <div className="chips">
             {FEELS.map((feel) => {
@@ -124,7 +145,7 @@ export const SearchForm = ({ busy, checkingOwn, error, onSearch, onStop, onCheck
 
         <fieldset className="field">
           <legend>
-            <span className="step-number" aria-hidden="true">03</span>Domain endings <span className="hint">up to {MAX_TLDS}</span>
+            Domain endings <span className="hint">up to {MAX_TLDS}</span>
           </legend>
           <div className="chips">
             {TLDS.map((tld) => {
@@ -195,6 +216,11 @@ export const SearchForm = ({ busy, checkingOwn, error, onSearch, onStop, onCheck
             )}
           </button>
         </div>
+        {ownHint && (
+          <p className="form-message own-message" role="alert">
+            {ownHint}
+          </p>
+        )}
       </form>
     </div>
   );

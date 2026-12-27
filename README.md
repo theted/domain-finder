@@ -12,8 +12,9 @@ Describe what you're naming and get name ideas, each checked for a free domain w
 - **One process**: a [Hono] server on Node streams newline-delimited JSON to a React client, and
   serves the built client in production.
 
-Free domains show as blue links to the registrar. Taken ones show as purple, struck-through links
-to the site.
+Free domains are ticked green links to the registrar, and a name that is free on every ending you
+picked is called out. Taken ones are struck-through links to the site. A check that got no answer
+says "couldn't check", never free, and can be asked again.
 
 ## Running it
 
@@ -44,7 +45,8 @@ docker compose up --build     # http://127.0.0.1:8088, localhost only
 | `OPENAI_API_KEY`    | —            | Without it, names are canned (demo mode)                |
 | `OPENAI_MODEL`      | `gpt-6-luna` | Any model that supports structured outputs              |
 | `PORT` / `HOST`     | `5000` / `127.0.0.1` | The Docker image sets `HOST=0.0.0.0`            |
-| `SEARCHES_PER_HOUR` | `30`         | Per client IP; `0` turns the limit off                  |
+| `SEARCHES_PER_HOUR` | `30`         | Per client IP (IPv6: per /64); `0` turns the limit off  |
+| `CHECKS_PER_HOUR`   | `120`        | The same, for checking your own names                   |
 | `TRUST_PROXY`       | `0`          | Proxies to trust `X-Forwarded-For` from; compose sets 1 |
 
 ## Checks

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { DomainResult, StreamEvent, Tld } from "../shared/domain.ts";
 import { createApp, type AppDeps } from "./app.ts";
-import type { GenerateNames } from "./names.ts";
+import { NamesError, type GenerateNames } from "./names.ts";
 import { createRateLimiter } from "./rate-limit.ts";
 
 const ideas = (...names: string[]): GenerateNames =>
@@ -22,6 +22,7 @@ const build = (overrides: Partial<AppDeps> = {}) =>
     generateNames: ideas("Mugkin", "takenly"),
     checkDomain,
     rateLimit: createRateLimiter(100),
+    checkLimit: createRateLimiter(100),
     clientKey: () => "test",
     demo: false,
     model: "test-model",
@@ -62,7 +63,7 @@ describe("POST /api/search", () => {
   });
 
   it("passes the request through to the name generator", async () => {
-    const generateNames = vi.fn(ideas());
+    const generateNames = vi.fn(ideas("kiln"));
     await post(build({ generateNames }), "/api/search", {
       description: "  a bakery  ",
       feels: ["warm"],
@@ -92,6 +93,30 @@ describe("POST /api/search", () => {
     error.mockRestore();
   });
 
+  it("checks the names that did arrive before saying the list was cut short", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const cut: GenerateNames = async function* () {
+      yield { name: "first", why: "" };
+      throw new NamesError("The list of names was cut short. Try again for more.");
+    };
+    const slow = async (name: string, tld: Tld) => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      return checkDomain(name, tld);
+    };
+    const app = build({ generateNames: cut, checkDomain: slow });
+    const stream = await events(await post(app, "/api/search", { description: "cups", tlds: ["com"] }));
+    expect(stream.map((e) => e.type)).toEqual(["name", "domain", "error"]);
+    expect(stream.at(-1)).toMatchObject({ message: "The list of names was cut short. Try again for more." });
+    error.mockRestore();
+  });
+
+  it("says so when no names come back", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const stream = await events(await post(build({ generateNames: ideas() }), "/api/search", { description: "cups", tlds: ["com"] }));
+    expect(stream).toEqual([{ type: "error", message: "No new names came back. Try again, or describe it differently." }]);
+    error.mockRestore();
+  });
+
   it("limits searches per client per hour", async () => {
     const app = build({ rateLimit: createRateLimiter(1) });
     expect((await post(app, "/api/search", { description: "cups", tlds: ["com"] })).status).toBe(200);
@@ -109,6 +134,41 @@ describe("POST /api/check", () => {
     expect(generateNames).not.toHaveBeenCalled();
     expect(stream.filter((e) => e.type === "name").map((e) => e.type === "name" && e.name)).toEqual(["myname", "takenco"]);
     expect(stream.filter((e) => e.type === "domain")).toHaveLength(2);
+  });
+});
+
+describe("request limits", () => {
+  const check = { names: ["kiln"], tlds: ["com"] };
+
+  it("limits checks of your own names separately from searches", async () => {
+    const app = build({ checkLimit: createRateLimiter(1) });
+    expect((await post(app, "/api/check", check)).status).toBe(200);
+    const res = await post(app, "/api/check", check);
+    expect(res.status).toBe(429);
+    expect(((await res.json()) as { error: string }).error).toMatch(/hourly limit for domain checks/);
+    expect((await post(app, "/api/search", { description: "cups", tlds: ["com"] })).status).toBe(200);
+  });
+
+  it("accepts only JSON, without spending a search", async () => {
+    const generateNames = vi.fn(ideas());
+    const res = await build({ generateNames }).request("/api/search", {
+      method: "POST",
+      headers: { "content-type": "text/plain" },
+      body: JSON.stringify({ description: "cups", tlds: ["com"] }),
+    });
+    expect(res.status).toBe(415);
+    expect(generateNames).not.toHaveBeenCalled();
+  });
+
+  it("refuses oversized bodies", async () => {
+    const res = await post(build(), "/api/check", { ...check, padding: "x".repeat(40_000) });
+    expect(res.status).toBe(413);
+  });
+
+  it("forbids framing and content sniffing", async () => {
+    const res = await build().request("/api/health");
+    expect(res.headers.get("x-frame-options")).toBe("SAMEORIGIN");
+    expect(res.headers.get("x-content-type-options")).toBe("nosniff");
   });
 });
 

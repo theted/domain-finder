@@ -14,6 +14,12 @@ export type NameRequest = {
 
 export type GenerateNames = (request: NameRequest, signal: AbortSignal) => AsyncIterable<NameIdea>;
 
+// A failure worth telling the visitor about in its own words.
+export class NamesError extends Error {}
+
+// The whole answer has to arrive within this; the client's own timeout only covers the first response.
+const DEADLINE_MS = 90_000;
+
 const NameIdeas = z.object({
   names: z.array(z.object({ name: z.string(), why: z.string() })),
 });
@@ -56,35 +62,53 @@ export const createIdeaExtractor = () => {
   };
 };
 
-export const createOpenAiNames = ({ apiKey, model }: { apiKey: string; model: string }): GenerateNames => {
-  const client = new OpenAI({ apiKey });
+type OpenAiOptions = { apiKey: string; model: string; deadlineMs?: number; fetch?: typeof fetch };
+
+export const createOpenAiNames = ({ apiKey, model, deadlineMs = DEADLINE_MS, fetch }: OpenAiOptions): GenerateNames => {
+  // Give up sooner than the SDK's defaults would.
+  const client = new OpenAI({ apiKey, fetch, timeout: 60_000, maxRetries: 1 });
 
   return async function* (request, signal) {
-    const stream = client.responses.stream(
-      {
-        model,
-        instructions: INSTRUCTIONS,
-        input: buildInput(request),
-        reasoning: { effort: "low" },
-        text: { format: zodTextFormat(NameIdeas, "name_ideas") },
-      },
-      { signal },
-    );
+    const deadline = AbortSignal.timeout(deadlineMs);
+    try {
+      const stream = client.responses.stream(
+        {
+          model,
+          instructions: INSTRUCTIONS,
+          input: buildInput(request),
+          reasoning: { effort: "low" },
+          // Reasoning counts towards this too, and OpenAI suggests leaving at least 25,000 for both.
+          max_output_tokens: 25_000,
+          text: { format: zodTextFormat(NameIdeas, "name_ideas") },
+        },
+        { signal: AbortSignal.any([signal, deadline]) },
+      );
 
-    const extract = createIdeaExtractor();
-    const emitted = new Set<string>();
-    for await (const event of stream) {
-      if (event.type !== "response.output_text.delta") continue;
-      for (const idea of extract(event.delta)) {
-        emitted.add(idea.name);
-        yield idea;
+      const extract = createIdeaExtractor();
+      const emitted = new Set<string>();
+      for await (const event of stream) {
+        if (event.type !== "response.output_text.delta") continue;
+        for (const idea of extract(event.delta)) {
+          emitted.add(idea.name);
+          yield idea;
+        }
       }
-    }
 
-    // Anything the incremental scan missed is still in the parsed result.
-    const final = await stream.finalResponse();
-    for (const idea of final.output_parsed?.names ?? []) {
-      if (!emitted.has(idea.name)) yield idea;
+      // A cut-off answer ends like any other stream; only its status says so.
+      const final = await stream.finalResponse();
+      if (final.status !== "completed") {
+        console.error("Model answer not completed:", final.status, final.incomplete_details?.reason ?? final.error?.message);
+        throw new NamesError("The list of names was cut short. Try again for more.");
+      }
+      // Anything the incremental scan missed is still in the parsed result.
+      for (const idea of final.output_parsed?.names ?? []) {
+        if (!emitted.has(idea.name)) yield idea;
+      }
+    } catch (error) {
+      if (deadline.aborted && !signal.aborted) {
+        throw new NamesError("Coming up with names took too long. Try again.", { cause: error });
+      }
+      throw error;
     }
   };
 };

@@ -238,4 +238,97 @@ describe("App", () => {
     render(<App />);
     expect(await screen.findByText(/Demo mode/)).toBeInTheDocument();
   });
+
+  it("never keeps a saved domain as free after seeing it taken", async () => {
+    const free = (tld: "com" | "io") => ({ domain: `kilnfolk.${tld}`, name: "kilnfolk", tld, status: "available", certain: true });
+    localStorage.setItem("domain-finder:saved", JSON.stringify([{ name: "kilnfolk", why: "", domains: [free("com"), free("io")] }]));
+    // A later check covers fewer endings than were saved.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string | URL | Request) =>
+        String(input) === "/api/check"
+          ? ndjson([{ type: "name", name: "kilnfolk", why: "" }, domain("kilnfolk", "com", "taken"), { type: "done" }])
+          : Response.json({ ok: true, demo: false, model: "m" }),
+      ),
+    );
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(screen.getByRole("button", { name: ".io" }));
+    await user.click(screen.getByRole("button", { name: ".ai" }));
+    await user.type(screen.getByLabelText("Already have a name in mind?"), "kilnfolk");
+    await user.click(screen.getByRole("button", { name: "Check it" }));
+    await screen.findByRole("link", { name: "kilnfolk.com, taken" });
+
+    await user.click(screen.getByRole("button", { name: /Saved\s*1/ }));
+    const dialog = screen.getByRole("dialog", { name: "Saved names" });
+    expect(within(dialog).getByRole("link", { name: "kilnfolk.com, taken" })).toBeInTheDocument();
+    expect(within(dialog).getByRole("link", { name: "kilnfolk.io, free" })).toBeInTheDocument();
+  });
+
+  it.each([
+    ["stopped", (user: ReturnType<typeof userEvent.setup>) => user.click(screen.getByRole("button", { name: "Stop search" }))],
+    ["cut off", async (_: unknown, stream: ReturnType<typeof controlledStream>) => stream.close()],
+  ] as const)("stops saying 'checking' when a search is %s", async (how, interrupt) => {
+    const stream = controlledStream();
+    mockServer(() => stream.response);
+    const user = userEvent.setup();
+    const { container } = render(<App />);
+    await searchFor(user, "Ceramic cups");
+    stream.send({ type: "name", name: "mugkin", why: "" }, domain("mugkin", "com", "taken"));
+    await screen.findByRole("link", { name: "mugkin.com, taken" });
+
+    await interrupt(user, stream);
+
+    await waitFor(() => expect(container.querySelectorAll(".domain.is-checking")).toHaveLength(0));
+    expect(container.querySelectorAll(".domain.is-unknown:not(.key *)")).toHaveLength(2);
+    if (how === "cut off") expect(screen.getByRole("alert")).toHaveTextContent("connection dropped");
+  });
+});
+
+describe("names nobody could check", () => {
+  it("are not counted or hidden as taken", async () => {
+    const unknown = (tld: "com" | "io" | "ai"): StreamEvent => ({
+      type: "domain",
+      domain: `mugkin.${tld}`,
+      name: "mugkin",
+      tld,
+      status: "unknown",
+      certain: false,
+    });
+    mockServer(() =>
+      ndjson([{ type: "name", name: "mugkin", why: "" }, unknown("com"), unknown("io"), unknown("ai"), { type: "done" }]),
+    );
+    const user = userEvent.setup();
+    const { container } = render(<App />);
+    await searchFor(user, "Ceramic cups");
+    await screen.findByRole("heading", { name: "mugkin" });
+
+    await user.click(screen.getByRole("checkbox", { name: "Hide names with no free domain" }));
+
+    expect(screen.getByRole("heading", { name: "mugkin" })).toBeInTheDocument();
+    expect(screen.queryByText(/hidden because every domain is taken/)).not.toBeInTheDocument();
+    expect(container.querySelector(".is-all-taken")).toBeNull();
+  });
+});
+
+describe("answers", () => {
+  it("can be asked for again when a check got none, and a clean sweep is called out", async () => {
+    const unanswered: StreamEvent[] = (["com", "io", "ai"] as const).map((tld) => ({
+      type: "domain",
+      domain: `mugkin.${tld}`,
+      name: "mugkin",
+      tld,
+      status: "unknown",
+      certain: false,
+    }));
+    mockServer(() => ndjson([{ type: "name", name: "mugkin", why: "" }, ...unanswered, { type: "done" }]));
+    const user = userEvent.setup();
+    render(<App />);
+    await searchFor(user, "Ceramic cups");
+
+    await user.click(await screen.findByRole("button", { name: "Check mugkin again" }));
+
+    expect(await screen.findByText("Free on every ending you picked")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Check mugkin again" })).not.toBeInTheDocument();
+  });
 });

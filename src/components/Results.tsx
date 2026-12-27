@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { freeDomains, isSettled, type NameEntry } from "../useNameSearch.ts";
+import type { Tld } from "../../shared/domain.ts";
+import { freeDomains, isAllTaken, isSettled, type NameEntry } from "../useNameSearch.ts";
 import { DomainLink } from "./DomainLink.tsx";
 import { Spinner } from "./Spinner.tsx";
 
@@ -11,6 +12,9 @@ type Props = {
   generating: boolean;
   canSearchMore: boolean;
   onMore: () => void;
+  error: string | null;
+  checkingOwn: boolean;
+  onCheckAgain: (name: string, tlds: Tld[]) => void;
   isSaved: (name: string) => boolean;
   onToggleSaved: (entry: NameEntry) => void;
 };
@@ -48,6 +52,7 @@ const Placeholder = () => (
 
 export const Results = (props: Props) => {
   const { entries, status, mode, run, generating, canSearchMore, onMore, isSaved, onToggleSaved } = props;
+  const { error, checkingOwn, onCheckAgain } = props;
   const [onlyFree, setOnlyFree] = useState(false);
   const section = useRef<HTMLElement>(null);
 
@@ -58,21 +63,34 @@ export const Results = (props: Props) => {
     el.scrollIntoView?.({ behavior: prefersReducedMotion() ? "auto" : "smooth", block: "start" });
   }, [run, mode]);
 
-  if (status === "idle" && !entries.length) return null;
+  // Your own name lands at the top of the list, which may be well below the form.
+  const ownTop = entries[0]?.own ? entries[0].name : null;
+  useEffect(() => {
+    if (!ownTop) return;
+    section.current?.scrollIntoView?.({ behavior: prefersReducedMotion() ? "auto" : "smooth", block: "nearest" });
+  }, [ownTop]);
+
+  // A search that ended before any name arrived has nothing to list; the form says why.
+  if (status !== "searching" && !entries.length) return null;
 
   const searching = status === "searching";
   const withFree = entries.filter((entry) => freeDomains(entry).length > 0).length;
   const anyUncertain = entries.some((entry) => freeDomains(entry).some((result) => !result.certain));
   const anyUnknown = entries.some((entry) => entry.tlds.some((tld) => entry.domains[tld]?.status === "unknown"));
-  const hidden = onlyFree ? entries.filter((entry) => isSettled(entry) && !freeDomains(entry).length).length : 0;
+  const hidden = onlyFree ? entries.filter(isAllTaken).length : 0;
   const placeholders = searching && generating ? (entries.length ? 1 : 3) : 0;
+  const pending = entries.reduce((n, entry) => n + entry.tlds.filter((tld) => !entry.domains[tld]).length, 0);
+  // Read out once something has finished, so a screen reader isn't interrupted by every answer.
+  const own = entries[0]?.own && !checkingOwn ? entries[0] : null;
   const summary = `${plural(entries.length, "name")}, ${withFree} with a free domain`;
 
   return (
     <section ref={section} className="results" aria-labelledby="results-heading" aria-busy={searching}>
       <div className="results-head">
         <div>
-          <p className="results-kicker">{searching ? "Building your shortlist" : "Your shortlist"}</p>
+          <p className="results-kicker">
+            {pending ? `Checking ${plural(pending, "domain")}` : searching ? "Building your shortlist" : "Your shortlist"}
+          </p>
           <h2 id="results-heading">
             {!entries.length && searching ? (
               <>
@@ -99,18 +117,28 @@ export const Results = (props: Props) => {
 
       <p className="sr-only" aria-live="polite">
         {status === "done" && entries.length ? `Found ${summary}.` : ""}
+        {own && isSettled(own) ? ` ${own.name}: ${freeDomains(own).length} of ${own.tlds.length} endings free.` : ""}
       </p>
+
+      {error && (
+        <p className="form-message" role="alert">
+          {error}
+        </p>
+      )}
 
       <ul className="names">
         {entries.map((entry) => {
-          const settled = isSettled(entry);
-          const allTaken = settled && freeDomains(entry).length === 0;
+          const allTaken = isAllTaken(entry);
           const collapsed = onlyFree && allTaken;
           const saved = isSaved(entry.name);
+          const free = freeDomains(entry);
+          // The find worth stopping for: every ending you asked about, confirmed free by its registry.
+          const sweep = entry.tlds.length > 1 && free.length === entry.tlds.length && free.every((r) => r.certain);
+          const unanswered = entry.tlds.some((tld) => entry.domains[tld]?.status === "unknown");
           return (
             <li
               key={entry.name}
-              className={allTaken ? "name-row is-all-taken" : "name-row"}
+              className={allTaken ? "name-row is-all-taken" : sweep ? "name-row is-sweep" : "name-row"}
               data-collapsed={collapsed}
               aria-hidden={collapsed || undefined}
               inert={collapsed}
@@ -130,6 +158,7 @@ export const Results = (props: Props) => {
                   </button>
                 </div>
                 <p className="why">{entry.own ? "Your idea." : entry.why}</p>
+                {sweep && <p className="sweep">Free on every ending you picked</p>}
                 <ul className="domains">
                   {entry.tlds.map((tld) => (
                     <li key={tld}>
@@ -137,6 +166,17 @@ export const Results = (props: Props) => {
                     </li>
                   ))}
                 </ul>
+                {unanswered && (
+                  <button
+                    type="button"
+                    className="text-button again"
+                    disabled={checkingOwn}
+                    aria-label={`Check ${entry.name} again`}
+                    onClick={() => onCheckAgain(entry.name, entry.tlds)}
+                  >
+                    Check again
+                  </button>
+                )}
               </div>
             </li>
           );

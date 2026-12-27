@@ -55,6 +55,18 @@ const advance = (progress: Progress | null, change: Partial<Progress>) =>
     expected: change.expected ?? progress.expected,
   };
 
+// Once a stream has ended, however it ended, nothing more is coming: a domain still waiting for
+// its answer becomes "couldn't check". `ended` picks the rows whose stream it was.
+const settle = (entries: NameEntry[], ended: (entry: NameEntry) => boolean) =>
+  entries.map((entry) => {
+    if (!ended(entry) || isSettled(entry)) return entry;
+    const domains = { ...entry.domains };
+    for (const tld of entry.tlds) {
+      domains[tld] ??= { domain: `${entry.name}.${tld}`, name: entry.name, tld, status: "unknown", certain: false };
+    }
+    return { ...entry, domains };
+  });
+
 const reducer = (state: State, action: Action): State => {
   switch (action.type) {
     case "start":
@@ -100,12 +112,15 @@ const reducer = (state: State, action: Action): State => {
       return state;
     }
     case "finish":
-      return state.status === "searching" ? { ...state, status: "done", generating: false } : state;
+      return state.status === "searching"
+        ? { ...state, entries: settle(state.entries, (e) => !e.own), status: "done", generating: false }
+        : state;
     case "fail":
       // A failed check of your own names leaves a running search alone.
       return action.own
-        ? { ...state, error: action.message, checkingOwn: false }
-        : { ...state, status: "done", generating: false, error: action.message };
+        // With no search running, that includes a listed name it was re-checking.
+        ? { ...state, entries: settle(state.entries, (e) => e.own || state.status !== "searching"), error: action.message, checkingOwn: false }
+        : { ...state, entries: settle(state.entries, (e) => !e.own), status: "done", generating: false, error: action.message };
     case "own":
       return { ...state, checkingOwn: action.checking };
   }
@@ -120,10 +135,14 @@ export const useNameSearch = () => {
   const ownAbort = useRef<AbortController | null>(null);
 
   const consume = async (events: AsyncIterable<StreamEvent>, tlds: Tld[], own: boolean) => {
+    let finished = false;
     for await (const event of events) {
       if (event.type === "error") throw new ApiError(event.message);
-      dispatch({ type: "event", event, tlds, own });
+      finished ||= event.type === "done";
+      dispatch({ type: "event", event: event.type === "domain" ? { ...event, checkedAt: Date.now() } : event, tlds, own });
     }
+    // A proxy or a dropped network can end the response cleanly, partway through.
+    if (!finished) throw new ApiError("The connection dropped before every check finished. Try again.");
   };
 
   const runSearch = useCallback(async (mode: "new" | "more", query: Query, exclude: string[]) => {
@@ -175,5 +194,8 @@ export const progressValue = ({ expected, names, checks, tlds }: Progress) => {
 
 export const freeDomains = (entry: NameEntry) =>
   entry.tlds.flatMap((tld) => (entry.domains[tld]?.status === "available" ? [entry.domains[tld]!] : []));
+
+// Every ending answered "taken". "Couldn't check" is not an answer.
+export const isAllTaken = (entry: NameEntry) => entry.tlds.every((tld) => entry.domains[tld]?.status === "taken");
 
 export const isSettled = (entry: NameEntry) => entry.tlds.every((tld) => entry.domains[tld]);
