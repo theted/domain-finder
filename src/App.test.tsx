@@ -264,4 +264,23 @@ describe("App", () => {
     expect(within(dialog).getByRole("link", { name: "kilnfolk.com, taken" })).toBeInTheDocument();
     expect(within(dialog).getByRole("link", { name: "kilnfolk.io, free" })).toBeInTheDocument();
   });
+
+  it.each([
+    ["stopped", (user: ReturnType<typeof userEvent.setup>) => user.click(screen.getByRole("button", { name: "Stop search" }))],
+    ["cut off", async (_: unknown, stream: ReturnType<typeof controlledStream>) => stream.close()],
+  ] as const)("stops saying 'checking' when a search is %s", async (how, interrupt) => {
+    const stream = controlledStream();
+    mockServer(() => stream.response);
+    const user = userEvent.setup();
+    const { container } = render(<App />);
+    await searchFor(user, "Ceramic cups");
+    stream.send({ type: "name", name: "mugkin", why: "" }, domain("mugkin", "com", "taken"));
+    await screen.findByRole("link", { name: "mugkin.com, taken" });
+
+    await interrupt(user, stream);
+
+    await waitFor(() => expect(container.querySelectorAll(".domain.is-checking")).toHaveLength(0));
+    expect(container.querySelectorAll(".domain.is-unknown:not(.key *)")).toHaveLength(2);
+    if (how === "cut off") expect(screen.getByRole("alert")).toHaveTextContent("connection dropped");
+  });
 });

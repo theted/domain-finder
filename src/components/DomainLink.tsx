@@ -43,7 +43,7 @@ export const DomainLink = ({ domain, result }: { domain: string; result?: Domain
   }
 
   return (
-    <span className="domain is-unknown" title="Couldn't check: the registry didn't answer (busy or unreachable). This is not a sign the name is free. Try again later.">
+    <span className="domain is-unknown" title="Couldn't check: no answer (the registry was busy or unreachable, or the search ended first). This is not a sign the name is free. Try again later.">
       {domain}
       <span className="sr-only">, couldn't check</span>
     </span>
