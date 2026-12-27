@@ -238,4 +238,30 @@ describe("App", () => {
     render(<App />);
     expect(await screen.findByText(/Demo mode/)).toBeInTheDocument();
   });
+
+  it("never keeps a saved domain as free after seeing it taken", async () => {
+    const free = (tld: "com" | "io") => ({ domain: `kilnfolk.${tld}`, name: "kilnfolk", tld, status: "available", certain: true });
+    localStorage.setItem("domain-finder:saved", JSON.stringify([{ name: "kilnfolk", why: "", domains: [free("com"), free("io")] }]));
+    // A later check covers fewer endings than were saved.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string | URL | Request) =>
+        String(input) === "/api/check"
+          ? ndjson([{ type: "name", name: "kilnfolk", why: "" }, domain("kilnfolk", "com", "taken"), { type: "done" }])
+          : Response.json({ ok: true, demo: false, model: "m" }),
+      ),
+    );
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(screen.getByRole("button", { name: ".io" }));
+    await user.click(screen.getByRole("button", { name: ".ai" }));
+    await user.type(screen.getByLabelText("Already have a name in mind?"), "kilnfolk");
+    await user.click(screen.getByRole("button", { name: "Check it" }));
+    await screen.findByRole("link", { name: "kilnfolk.com, taken" });
+
+    await user.click(screen.getByRole("button", { name: /Saved\s*1/ }));
+    const dialog = screen.getByRole("dialog", { name: "Saved names" });
+    expect(within(dialog).getByRole("link", { name: "kilnfolk.com, taken" })).toBeInTheDocument();
+    expect(within(dialog).getByRole("link", { name: "kilnfolk.io, free" })).toBeInTheDocument();
+  });
 });

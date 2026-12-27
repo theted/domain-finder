@@ -21,12 +21,19 @@ const snapshot = (entry: NameEntry): SavedName => ({
   domains: entry.tlds.flatMap((tld) => (entry.domains[tld] ? [entry.domains[tld]!] : [])),
 });
 
+// Ending by ending, so a check of fewer endings than were saved still updates those it covered.
+// A check that got no answer replaces "free" (no longer known) but not "taken".
 const merge = (saved: SavedName[], entries: NameEntry[]) =>
   saved.map((item) => {
     const entry = entries.find((e) => e.name === item.name);
     if (!entry) return item;
     const fresh = snapshot(entry);
-    return fresh.domains.length >= item.domains.length ? { ...fresh, why: fresh.why || item.why } : item;
+    const domains = new Map(item.domains.map((result) => [result.domain, result]));
+    for (const result of fresh.domains) {
+      if (result.status === "unknown" && domains.get(result.domain)?.status === "taken") continue;
+      domains.set(result.domain, result);
+    }
+    return { name: item.name, why: fresh.why || item.why, domains: [...domains.values()] };
   });
 
 // Saved names live in this browser only. Domain results keep updating while
