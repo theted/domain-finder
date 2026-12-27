@@ -31,7 +31,7 @@ describe("toLabel never checks a different name than the one typed", () => {
 
   // Dropping what can't be spelled would report some other domain as free, and registries
   // reserve "--" in third and fourth place (punycode).
-  it.each(["café東京", "shop.acme.com", "my--name", "xn--bcher-kva"])("refuses %s", (input) => {
+  it.each(["café東京", "shop.acme.com", "my--name", "xn--bcher-kva", "next.js", "hello@acme.com"])("refuses %s", (input) => {
     expect(toLabel(input)).toBeNull();
   });
 });

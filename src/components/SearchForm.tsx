@@ -61,7 +61,7 @@ export const SearchForm = ({ busy, checkingOwn, error, step, onSearch, onStop, o
     const unusable = names.filter((name) => toLabel(name) === null);
     setOwnHint(
       unusable.length
-        ? `Can't check ${unusable.join(", ")}. Use one name each, in letters a–z (or å, ä, ö, é…), digits and inner hyphens.`
+        ? `Can't check ${unusable.join(", ")}. Type just the name: letters a–z (or å, ä, ö, é…), digits and inner hyphens.`
         : null,
     );
     if (unusable.length < names.length) onCheckOwn(names.filter((name) => toLabel(name) !== null), tlds);

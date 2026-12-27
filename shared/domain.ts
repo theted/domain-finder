@@ -59,6 +59,8 @@ export type HealthResponse = {
 // Letters that Unicode doesn't split into a base letter and an accent, spelled the usual way.
 const SPELLED: Record<string, string> = { ø: "o", æ: "ae", œ: "oe", ß: "ss", đ: "d", ð: "d", ł: "l", þ: "th", ı: "i" };
 
+const KNOWN_ENDING = new RegExp(`\\.((ac|co|com|net|org)\\.[a-z]{2}|${TLDS.join("|")})$`);
+
 // A name is the second-level label of a domain: lowercase letters, digits and inner hyphens,
 // at most 63 characters. A pasted address is read down to that label. Returns null rather than
 // guess: whatever comes back gets checked and may be shown as free, so it must be the name meant.
@@ -71,11 +73,14 @@ export const toLabel = (input: string): string | null => {
     .replace(/^[a-z]+:\/\//, "")
     .replace(/[/?#].*$/, "")
     .replace(/^www\./, "")
-    .replace(/(\.(ac|co|com|net|org))?\.[a-z]{2,}$/, "")
+    // Only endings this app knows, or a country's second level, are taken off: in "next.js" the
+    // dot is part of the name.
+    .replace(KNOWN_ENDING, "")
     .replace(/\.(\s+|$)/g, "")
     .replace(/[øæœßđðłþı]/g, (letter) => SPELLED[letter]!);
-  // A dot left over is a subdomain, and a letter outside a-z is a name we can't spell.
-  if (text.includes(".") || /(?![a-z])\p{L}/u.test(text)) return null;
+  // A dot left over is a subdomain or an unknown ending, "@" is an email address, and a letter
+  // outside a-z is a name we can't spell.
+  if (/[.@]/.test(text) || /(?![a-z])\p{L}/u.test(text)) return null;
 
   const label = text.replace(/[^a-z0-9-]/g, "").replace(/^-+|-+$/g, "");
   // "--" in third and fourth place is reserved (punycode), so no registry will sell it.
