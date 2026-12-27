@@ -310,3 +310,25 @@ describe("names nobody could check", () => {
     expect(container.querySelector(".is-all-taken")).toBeNull();
   });
 });
+
+describe("answers", () => {
+  it("can be asked for again when a check got none, and a clean sweep is called out", async () => {
+    const unanswered: StreamEvent[] = (["com", "io", "ai"] as const).map((tld) => ({
+      type: "domain",
+      domain: `mugkin.${tld}`,
+      name: "mugkin",
+      tld,
+      status: "unknown",
+      certain: false,
+    }));
+    mockServer(() => ndjson([{ type: "name", name: "mugkin", why: "" }, ...unanswered, { type: "done" }]));
+    const user = userEvent.setup();
+    render(<App />);
+    await searchFor(user, "Ceramic cups");
+
+    await user.click(await screen.findByRole("button", { name: "Check mugkin again" }));
+
+    expect(await screen.findByText("Free on every ending you picked")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Check mugkin again" })).not.toBeInTheDocument();
+  });
+});

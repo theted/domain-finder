@@ -12,8 +12,9 @@ Describe what you're naming and get name ideas, each checked for a free domain w
 - **One process**: a [Hono] server on Node streams newline-delimited JSON to a React client, and
   serves the built client in production.
 
-Free domains show as blue links to the registrar. Taken ones show as purple, struck-through links
-to the site.
+Free domains are ticked green links to the registrar, and a name that is free on every ending you
+picked is called out. Taken ones are struck-through links to the site. A check that got no answer
+says "couldn't check", never free, and can be asked again.
 
 ## Running it
 

@@ -139,7 +139,7 @@ export const useNameSearch = () => {
     for await (const event of events) {
       if (event.type === "error") throw new ApiError(event.message);
       finished ||= event.type === "done";
-      dispatch({ type: "event", event, tlds, own });
+      dispatch({ type: "event", event: event.type === "domain" ? { ...event, checkedAt: Date.now() } : event, tlds, own });
     }
     // A proxy or a dropped network can end the response cleanly, partway through.
     if (!finished) throw new ApiError("The connection dropped before every check finished. Try again.");

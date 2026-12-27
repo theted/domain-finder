@@ -26,6 +26,8 @@ export type DomainResult = {
   // false when only DNS could be consulted (no registry RDAP for the TLD),
   // so "available" means "nothing resolves", not "the registry says free".
   certain: boolean;
+  // When the browser received the answer, so a saved name can say how old it is.
+  checkedAt?: number;
 };
 
 export type SearchRequest = {
