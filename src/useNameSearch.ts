@@ -195,4 +195,7 @@ export const progressValue = ({ expected, names, checks, tlds }: Progress) => {
 export const freeDomains = (entry: NameEntry) =>
   entry.tlds.flatMap((tld) => (entry.domains[tld]?.status === "available" ? [entry.domains[tld]!] : []));
 
+// Every ending answered "taken". "Couldn't check" is not an answer.
+export const isAllTaken = (entry: NameEntry) => entry.tlds.every((tld) => entry.domains[tld]?.status === "taken");
+
 export const isSettled = (entry: NameEntry) => entry.tlds.every((tld) => entry.domains[tld]);

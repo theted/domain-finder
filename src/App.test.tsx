@@ -284,3 +284,29 @@ describe("App", () => {
     if (how === "cut off") expect(screen.getByRole("alert")).toHaveTextContent("connection dropped");
   });
 });
+
+describe("names nobody could check", () => {
+  it("are not counted or hidden as taken", async () => {
+    const unknown = (tld: "com" | "io" | "ai"): StreamEvent => ({
+      type: "domain",
+      domain: `mugkin.${tld}`,
+      name: "mugkin",
+      tld,
+      status: "unknown",
+      certain: false,
+    });
+    mockServer(() =>
+      ndjson([{ type: "name", name: "mugkin", why: "" }, unknown("com"), unknown("io"), unknown("ai"), { type: "done" }]),
+    );
+    const user = userEvent.setup();
+    const { container } = render(<App />);
+    await searchFor(user, "Ceramic cups");
+    await screen.findByRole("heading", { name: "mugkin" });
+
+    await user.click(screen.getByRole("checkbox", { name: "Hide names with no free domain" }));
+
+    expect(screen.getByRole("heading", { name: "mugkin" })).toBeInTheDocument();
+    expect(screen.queryByText(/hidden because every domain is taken/)).not.toBeInTheDocument();
+    expect(container.querySelector(".is-all-taken")).toBeNull();
+  });
+});

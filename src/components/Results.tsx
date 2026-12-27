@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { freeDomains, isSettled, type NameEntry } from "../useNameSearch.ts";
+import { freeDomains, isAllTaken, type NameEntry } from "../useNameSearch.ts";
 import { DomainLink } from "./DomainLink.tsx";
 import { Spinner } from "./Spinner.tsx";
 
@@ -64,7 +64,7 @@ export const Results = (props: Props) => {
   const withFree = entries.filter((entry) => freeDomains(entry).length > 0).length;
   const anyUncertain = entries.some((entry) => freeDomains(entry).some((result) => !result.certain));
   const anyUnknown = entries.some((entry) => entry.tlds.some((tld) => entry.domains[tld]?.status === "unknown"));
-  const hidden = onlyFree ? entries.filter((entry) => isSettled(entry) && !freeDomains(entry).length).length : 0;
+  const hidden = onlyFree ? entries.filter(isAllTaken).length : 0;
   const placeholders = searching && generating ? (entries.length ? 1 : 3) : 0;
   const summary = `${plural(entries.length, "name")}, ${withFree} with a free domain`;
 
@@ -103,8 +103,7 @@ export const Results = (props: Props) => {
 
       <ul className="names">
         {entries.map((entry) => {
-          const settled = isSettled(entry);
-          const allTaken = settled && freeDomains(entry).length === 0;
+          const allTaken = isAllTaken(entry);
           const collapsed = onlyFree && allTaken;
           const saved = isSaved(entry.name);
           return (
