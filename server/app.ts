@@ -18,7 +18,7 @@ import {
   type StreamEvent,
   type Tld,
 } from "../shared/domain.ts";
-import type { GenerateNames } from "./names.ts";
+import { NamesError, type GenerateNames } from "./names.ts";
 import type { RateLimiter } from "./rate-limit.ts";
 
 export type AppDeps = {
@@ -71,7 +71,9 @@ const ndjson = (c: Context, run: (send: Send, signal: AbortSignal) => Promise<vo
     } catch (error) {
       if (abort.signal.aborted) return;
       console.error("Stream failed:", error);
-      await send({ type: "error", message: "Name ideas couldn't be generated. Try again in a moment." });
+      const message =
+        error instanceof NamesError ? error.message : "Name ideas couldn't be generated. Try again in a moment.";
+      await send({ type: "error", message });
     }
   });
 };
@@ -128,13 +130,23 @@ export const createApp = (deps: AppDeps) => {
         signal,
       );
       let count = 0;
-      for await (const idea of ideas) {
-        const name = toLabel(idea.name);
-        if (!name || seen.has(name)) continue;
-        seen.add(name);
-        count++;
-        await send({ type: "name", name, why: idea.why.trim() });
-        for (const tld of tlds) checks.push(deps.checkDomain(name, tld).then((r) => send({ type: "domain", ...r })));
+      try {
+        for await (const idea of ideas) {
+          const name = toLabel(idea.name);
+          if (!name || seen.has(name)) continue;
+          seen.add(name);
+          count++;
+          await send({ type: "name", name, why: idea.why.trim() });
+          for (const tld of tlds) checks.push(deps.checkDomain(name, tld).then((r) => send({ type: "domain", ...r })));
+        }
+        if (!count) {
+          console.error("The model suggested no usable new names.");
+          throw new NamesError("No new names came back. Try again, or describe it differently.");
+        }
+      } catch (error) {
+        // The names already sent stay on screen, so finish checking them before reporting.
+        await Promise.all(checks);
+        throw error;
       }
       await send({ type: "generated", count });
       await Promise.all(checks);

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { DomainResult, StreamEvent, Tld } from "../shared/domain.ts";
 import { createApp, type AppDeps } from "./app.ts";
-import type { GenerateNames } from "./names.ts";
+import { NamesError, type GenerateNames } from "./names.ts";
 import { createRateLimiter } from "./rate-limit.ts";
 
 const ideas = (...names: string[]): GenerateNames =>
@@ -63,7 +63,7 @@ describe("POST /api/search", () => {
   });
 
   it("passes the request through to the name generator", async () => {
-    const generateNames = vi.fn(ideas());
+    const generateNames = vi.fn(ideas("kiln"));
     await post(build({ generateNames }), "/api/search", {
       description: "  a bakery  ",
       feels: ["warm"],
@@ -90,6 +90,30 @@ describe("POST /api/search", () => {
     };
     const stream = await events(await post(build({ generateNames: failing }), "/api/search", { description: "cups", tlds: ["com"] }));
     expect(stream.at(-1)).toMatchObject({ type: "error" });
+    error.mockRestore();
+  });
+
+  it("checks the names that did arrive before saying the list was cut short", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const cut: GenerateNames = async function* () {
+      yield { name: "first", why: "" };
+      throw new NamesError("The list of names was cut short. Try again for more.");
+    };
+    const slow = async (name: string, tld: Tld) => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      return checkDomain(name, tld);
+    };
+    const app = build({ generateNames: cut, checkDomain: slow });
+    const stream = await events(await post(app, "/api/search", { description: "cups", tlds: ["com"] }));
+    expect(stream.map((e) => e.type)).toEqual(["name", "domain", "error"]);
+    expect(stream.at(-1)).toMatchObject({ message: "The list of names was cut short. Try again for more." });
+    error.mockRestore();
+  });
+
+  it("says so when no names come back", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const stream = await events(await post(build({ generateNames: ideas() }), "/api/search", { description: "cups", tlds: ["com"] }));
+    expect(stream).toEqual([{ type: "error", message: "No new names came back. Try again, or describe it differently." }]);
     error.mockRestore();
   });
 
