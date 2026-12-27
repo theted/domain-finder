@@ -85,7 +85,8 @@ const badRequest = (c: Context, error: z.ZodError) =>
 export const createApp = (deps: AppDeps) => {
   const app = new Hono();
 
-  app.use(secureHeaders({ referrerPolicy: "strict-origin-when-cross-origin" }));
+  // HTTPS is the host nginx's business, so no HSTS from here.
+  app.use(secureHeaders({ referrerPolicy: "strict-origin-when-cross-origin", strictTransportSecurity: false }));
   app.use(
     "/api/*",
     bodyLimit({ maxSize: MAX_BODY_BYTES, onError: (c) => c.json({ error: "That request is too large." }, 413) }),
