@@ -22,6 +22,7 @@ const build = (overrides: Partial<AppDeps> = {}) =>
     generateNames: ideas("Mugkin", "takenly"),
     checkDomain,
     rateLimit: createRateLimiter(100),
+    checkLimit: createRateLimiter(100),
     clientKey: () => "test",
     demo: false,
     model: "test-model",
@@ -109,6 +110,41 @@ describe("POST /api/check", () => {
     expect(generateNames).not.toHaveBeenCalled();
     expect(stream.filter((e) => e.type === "name").map((e) => e.type === "name" && e.name)).toEqual(["myname", "takenco"]);
     expect(stream.filter((e) => e.type === "domain")).toHaveLength(2);
+  });
+});
+
+describe("request limits", () => {
+  const check = { names: ["kiln"], tlds: ["com"] };
+
+  it("limits checks of your own names separately from searches", async () => {
+    const app = build({ checkLimit: createRateLimiter(1) });
+    expect((await post(app, "/api/check", check)).status).toBe(200);
+    const res = await post(app, "/api/check", check);
+    expect(res.status).toBe(429);
+    expect(((await res.json()) as { error: string }).error).toMatch(/hourly limit for domain checks/);
+    expect((await post(app, "/api/search", { description: "cups", tlds: ["com"] })).status).toBe(200);
+  });
+
+  it("accepts only JSON, without spending a search", async () => {
+    const generateNames = vi.fn(ideas());
+    const res = await build({ generateNames }).request("/api/search", {
+      method: "POST",
+      headers: { "content-type": "text/plain" },
+      body: JSON.stringify({ description: "cups", tlds: ["com"] }),
+    });
+    expect(res.status).toBe(415);
+    expect(generateNames).not.toHaveBeenCalled();
+  });
+
+  it("refuses oversized bodies", async () => {
+    const res = await post(build(), "/api/check", { ...check, padding: "x".repeat(40_000) });
+    expect(res.status).toBe(413);
+  });
+
+  it("forbids framing and content sniffing", async () => {
+    const res = await build().request("/api/health");
+    expect(res.headers.get("x-frame-options")).toBe("SAMEORIGIN");
+    expect(res.headers.get("x-content-type-options")).toBe("nosniff");
   });
 });
 

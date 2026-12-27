@@ -5,7 +5,7 @@ import { getConnInfo } from "@hono/node-server/conninfo";
 import { createApp } from "./app.ts";
 import { createAvailabilityChecker } from "./availability.ts";
 import { createDemoNames, createOpenAiNames } from "./names.ts";
-import { clientAddress, createRateLimiter } from "./rate-limit.ts";
+import { clientAddress, createRateLimiter, limitKey } from "./rate-limit.ts";
 import { serveClient } from "./static.ts";
 
 const env = process.env;
@@ -20,7 +20,9 @@ const app = createApp({
   generateNames: demo ? createDemoNames() : createOpenAiNames({ apiKey: apiKey!, model }),
   checkDomain: createAvailabilityChecker(),
   rateLimit: createRateLimiter(Number(env.SEARCHES_PER_HOUR ?? 30)),
-  clientKey: (c) => clientAddress(c.req.header("x-forwarded-for"), getConnInfo(c).remote.address, proxyHops),
+  checkLimit: createRateLimiter(Number(env.CHECKS_PER_HOUR ?? 120)),
+  clientKey: (c) =>
+    limitKey(clientAddress(c.req.header("x-forwarded-for"), getConnInfo(c).remote.address, proxyHops)),
   demo,
   model,
 });

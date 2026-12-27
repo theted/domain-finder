@@ -1,3 +1,5 @@
+import { isIPv6 } from "node:net";
+
 // Sliding one-hour window per client. Every search costs an OpenAI call, so a
 // public deploy needs a ceiling; in-memory is enough for a single process.
 
@@ -40,4 +42,19 @@ export const clientAddress = (forwardedFor: string | undefined, remote: string |
     if (address) return address;
   }
   return remote || "unknown";
+};
+
+// A home or a server is usually handed a whole IPv6 /64, so every address in it shares one limit.
+export const limitKey = (address: string) => {
+  const bare = address.split("%")[0]!;
+  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(bare)?.[1];
+  if (mapped) return mapped;
+  if (!isIPv6(bare)) return address;
+  const [head = "", tail] = bare.split("::");
+  const groups = (part: string | undefined) => (part ? part.split(":") : []);
+  const left = groups(head);
+  const right = groups(tail);
+  const zeros = tail === undefined ? 0 : Math.max(0, 8 - left.length - right.length);
+  const prefix = [...left, ...Array<string>(zeros).fill("0"), ...right].slice(0, 4);
+  return `${prefix.map((group) => parseInt(group, 16).toString(16)).join(":")}::/64`;
 };

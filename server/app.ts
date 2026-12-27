@@ -1,4 +1,6 @@
 import { Hono, type Context } from "hono";
+import { bodyLimit } from "hono/body-limit";
+import { secureHeaders } from "hono/secure-headers";
 import { stream } from "hono/streaming";
 import { z } from "zod";
 import {
@@ -23,6 +25,8 @@ export type AppDeps = {
   generateNames: GenerateNames;
   checkDomain: (name: string, tld: Tld) => Promise<DomainResult>;
   rateLimit: RateLimiter;
+  // Checking your own names costs no model call, but each one is many registry and DNS lookups.
+  checkLimit: RateLimiter;
   clientKey: (c: Context) => string;
   demo: boolean;
   model: string;
@@ -72,11 +76,37 @@ const ndjson = (c: Context, run: (send: Send, signal: AbortSignal) => Promise<vo
   });
 };
 
+// Room for the largest request the schemas accept, and not much more.
+const MAX_BODY_BYTES = 32 * 1024;
+
 const badRequest = (c: Context, error: z.ZodError) =>
   c.json({ error: error.issues[0]?.message ?? "Invalid request." }, 400);
 
 export const createApp = (deps: AppDeps) => {
   const app = new Hono();
+
+  app.use(secureHeaders({ referrerPolicy: "strict-origin-when-cross-origin" }));
+  app.use(
+    "/api/*",
+    bodyLimit({ maxSize: MAX_BODY_BYTES, onError: (c) => c.json({ error: "That request is too large." }, 413) }),
+  );
+  // Only JSON: a browser asks permission before another site may send it, and this API never gives it.
+  app.use("/api/*", async (c, next) => {
+    const type = c.req.header("content-type")?.split(";")[0]?.trim().toLowerCase();
+    if (c.req.method === "POST" && type !== "application/json") return c.json({ error: "Send JSON." }, 415);
+    await next();
+  });
+
+  const overLimit = (c: Context, limit: RateLimiter, what: string) => {
+    const limited = limit(deps.clientKey(c));
+    if (limited.ok) return null;
+    const minutes = Math.ceil(limited.retryAfterSeconds / 60);
+    c.header("retry-after", String(limited.retryAfterSeconds));
+    return c.json(
+      { error: `That's the hourly limit for ${what}. Try again in ${minutes} minute${minutes === 1 ? "" : "s"}.` },
+      429,
+    );
+  };
 
   app.get("/api/health", (c) => c.json<HealthResponse>({ ok: true, demo: deps.demo, model: deps.model }));
 
@@ -84,15 +114,8 @@ export const createApp = (deps: AppDeps) => {
     const parsed = SearchSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return badRequest(c, parsed.error);
 
-    const limited = deps.rateLimit(deps.clientKey(c));
-    if (!limited.ok) {
-      const minutes = Math.ceil(limited.retryAfterSeconds / 60);
-      c.header("retry-after", String(limited.retryAfterSeconds));
-      return c.json(
-        { error: `That's the hourly limit for name searches. Try again in ${minutes} minute${minutes === 1 ? "" : "s"}.` },
-        429,
-      );
-    }
+    const limited = overLimit(c, deps.rateLimit, "name searches");
+    if (limited) return limited;
 
     const { description, feels, tlds, exclude } = parsed.data;
     return ndjson(c, async (send, signal) => {
@@ -123,6 +146,9 @@ export const createApp = (deps: AppDeps) => {
 
     const names = [...new Set(parsed.data.names.map(toLabel).filter((label) => label !== null))];
     if (!names.length) return c.json({ error: "Use letters, digits or hyphens, at least two characters." }, 400);
+
+    const limited = overLimit(c, deps.checkLimit, "domain checks");
+    if (limited) return limited;
 
     return ndjson(c, async (send) => {
       const checks = names.flatMap((name) => [

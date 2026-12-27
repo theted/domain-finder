@@ -57,7 +57,9 @@ export const createIdeaExtractor = () => {
 };
 
 export const createOpenAiNames = ({ apiKey, model }: { apiKey: string; model: string }): GenerateNames => {
-  const client = new OpenAI({ apiKey });
+  // The SDK's defaults (ten minutes, two retries) would hold a visitor's search and pay for
+  // the same names up to three times.
+  const client = new OpenAI({ apiKey, timeout: 60_000, maxRetries: 1 });
 
   return async function* (request, signal) {
     const stream = client.responses.stream(
@@ -66,6 +68,8 @@ export const createOpenAiNames = ({ apiKey, model }: { apiKey: string; model: st
         instructions: INSTRUCTIONS,
         input: buildInput(request),
         reasoning: { effort: "low" },
+        // A batch is well under 1,500 tokens; this only stops a runaway answer.
+        max_output_tokens: 4000,
         text: { format: zodTextFormat(NameIdeas, "name_ideas") },
       },
       { signal },
