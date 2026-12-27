@@ -38,7 +38,7 @@ export const clientAddress = (forwardedFor: string | undefined, remote: string |
       .split(",")
       .map((part) => part.trim())
       .filter(Boolean);
-    const address = chain[chain.length - hops];
+    const address = chain.at(-hops);
     if (address) return address;
   }
   return remote || "unknown";
