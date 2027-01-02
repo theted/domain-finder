@@ -1,6 +1,13 @@
 import type { CheckRequest, HealthResponse, SearchRequest, StreamEvent } from "../shared/domain.ts";
 
-export class ApiError extends Error {}
+export class ApiError extends Error {
+  readonly code: string | undefined;
+
+  constructor(message: string, code?: string) {
+    super(message);
+    this.code = code;
+  }
+}
 
 // POST a request and yield each line of the NDJSON response as it arrives.
 async function* streamEvents(path: string, body: unknown, signal: AbortSignal): AsyncGenerator<StreamEvent> {
@@ -18,8 +25,8 @@ async function* streamEvents(path: string, body: unknown, signal: AbortSignal): 
   }
 
   if (!res.ok || !res.body) {
-    const data = (await res.json().catch(() => null)) as { error?: string } | null;
-    throw new ApiError(data?.error ?? `The server answered ${res.status}. Try again in a moment.`);
+    const data = (await res.json().catch(() => null)) as { error?: string; code?: string } | null;
+    throw new ApiError(data?.error ?? `The server answered ${res.status}. Try again in a moment.`, data?.code);
   }
 
   const reader = res.body.getReader();

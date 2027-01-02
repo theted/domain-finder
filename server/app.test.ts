@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { DomainResult, StreamEvent, Tld } from "../shared/domain.ts";
 import { createApp, type AppDeps } from "./app.ts";
 import { NamesError, type GenerateNames } from "./names.ts";
-import { createRateLimiter } from "./rate-limit.ts";
+import { createDailyLimiter, createRateLimiter } from "./rate-limit.ts";
 
 const ideas = (...names: string[]): GenerateNames =>
   async function* () {
@@ -117,13 +117,16 @@ describe("POST /api/search", () => {
     error.mockRestore();
   });
 
-  it("limits searches per client per hour", async () => {
-    const app = build({ rateLimit: createRateLimiter(1) });
+  it("limits searches per client per day", async () => {
+    const app = build({ rateLimit: createDailyLimiter(1, () => 0) });
     expect((await post(app, "/api/search", { description: "cups", tlds: ["com"] })).status).toBe(200);
     const res = await post(app, "/api/search", { description: "cups", tlds: ["com"] });
     expect(res.status).toBe(429);
-    expect(res.headers.get("retry-after")).toBe("3600");
-    expect(((await res.json()) as { error: string }).error).toMatch(/hourly limit/);
+    expect(res.headers.get("retry-after")).toBe("86400");
+    expect(await res.json()).toEqual({
+      code: "daily_limit",
+      error: "You've used today's five free name searches. Try again tomorrow, or contact us about a specific project.",
+    });
   });
 });
 

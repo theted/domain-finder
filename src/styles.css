@@ -856,6 +856,36 @@ a.domain.is-maybe::before { display: none; }
 .saved-item .domains { margin-top: 10px; }
 .saved-actions { margin-top: 20px; }
 
+/* Daily limit: the saved dialog's shell, narrower */
+
+.limit-dialog { width: min(29rem, calc(100vw - 2 * 16px)); }
+.limit-inner { padding: clamp(24px, 5vw, 36px); }
+
+.limit-mark {
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  border-radius: 14px;
+  background: var(--primary-wash);
+  color: var(--primary);
+  font-size: 1.375rem;
+  font-weight: 720;
+}
+
+.limit-inner h2 {
+  margin-top: 18px;
+  font-family: var(--display);
+  font-size: 1.8rem;
+  font-weight: 650;
+  letter-spacing: -0.05em;
+  line-height: 1.1;
+}
+
+.limit-inner p { margin-top: 12px; color: var(--ink-soft); }
+.limit-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 18px; margin-top: 24px; }
+.contact-link { text-decoration: none; }
+
 /* Motion respects action: initial content enters once, choices lift on touch, streamed
    answers arrive in place. Nothing loops except explicit work-in-progress indicators. */
 

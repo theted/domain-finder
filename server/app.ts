@@ -117,8 +117,17 @@ export const createApp = (deps: AppDeps) => {
     const parsed = SearchSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return badRequest(c, parsed.error);
 
-    const limited = overLimit(c, deps.rateLimit, "name searches");
-    if (limited) return limited;
+    const limited = deps.rateLimit(deps.clientKey(c));
+    if (!limited.ok) {
+      c.header("retry-after", String(limited.retryAfterSeconds));
+      return c.json(
+        {
+          code: "daily_limit",
+          error: "You've used today's five free name searches. Try again tomorrow, or contact us about a specific project.",
+        },
+        429,
+      );
+    }
 
     const { description, feels, tlds, exclude } = parsed.data;
     return ndjson(c, async (send, signal) => {

@@ -223,6 +223,23 @@ describe("App", () => {
     expect(screen.getByRole("button", { name: "Find names" })).toBeEnabled();
   });
 
+  it("opens a dialog each time a search hits the daily limit", async () => {
+    mockServer(() => Response.json({ code: "daily_limit", error: "No more today." }, { status: 429 }));
+    const user = userEvent.setup();
+    render(<App />);
+
+    await searchFor(user, "handmade mugs");
+    const heading = { name: "That’s today’s free searches." };
+    expect(await screen.findByRole("dialog", heading)).toBeVisible();
+    expect(screen.queryByText("No more today.")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Back to domain finder" }));
+    expect(screen.queryByRole("dialog", heading)).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Find names" }));
+    expect(await screen.findByRole("dialog", heading)).toBeVisible();
+  });
+
   it("asks for a description before searching", async () => {
     const fetch = mockServer(() => ndjson(searchEvents));
     const user = userEvent.setup();
