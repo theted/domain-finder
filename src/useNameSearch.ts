@@ -26,6 +26,7 @@ type State = {
   generating: boolean;
   progress: Progress | null;
   checkingOwn: boolean;
+  dailyLimitReached: boolean;
 };
 
 type Action =
@@ -33,6 +34,8 @@ type Action =
   | { type: "event"; event: StreamEvent; tlds: Tld[]; own: boolean }
   | { type: "finish" }
   | { type: "fail"; message: string; own: boolean }
+  | { type: "daily-limit" }
+  | { type: "dismiss-daily-limit" }
   | { type: "own"; checking: boolean };
 
 const initial: State = {
@@ -45,6 +48,7 @@ const initial: State = {
   generating: false,
   progress: null,
   checkingOwn: false,
+  dailyLimitReached: false,
 };
 
 const advance = (progress: Progress | null, change: Partial<Progress>) =>
@@ -79,6 +83,7 @@ const reducer = (state: State, action: Action): State => {
         run: state.run + 1,
         mode: action.mode,
         generating: true,
+        dailyLimitReached: false,
         progress: { expected: NAMES_PER_BATCH, names: 0, checks: 0, tlds: action.query.tlds.length },
       };
     case "event": {
@@ -121,6 +126,17 @@ const reducer = (state: State, action: Action): State => {
         // With no search running, that includes a listed name it was re-checking.
         ? { ...state, entries: settle(state.entries, (e) => e.own || state.status !== "searching"), error: action.message, checkingOwn: false }
         : { ...state, entries: settle(state.entries, (e) => !e.own), status: "done", generating: false, error: action.message };
+    case "daily-limit":
+      return {
+        ...state,
+        entries: settle(state.entries, (e) => !e.own),
+        status: "done",
+        generating: false,
+        error: null,
+        dailyLimitReached: true,
+      };
+    case "dismiss-daily-limit":
+      return { ...state, dailyLimitReached: false };
     case "own":
       return { ...state, checkingOwn: action.checking };
   }
@@ -153,7 +169,9 @@ export const useNameSearch = () => {
       await consume(searchNames({ ...query, exclude }, controller.signal), query.tlds, false);
       dispatch({ type: "finish" });
     } catch (error) {
-      if (!controller.signal.aborted) dispatch({ type: "fail", message: failure(error), own: false });
+      if (controller.signal.aborted) return;
+      if (error instanceof ApiError && error.code === "daily_limit") dispatch({ type: "daily-limit" });
+      else dispatch({ type: "fail", message: failure(error), own: false });
     }
   }, []);
 
@@ -168,6 +186,8 @@ export const useNameSearch = () => {
     dispatch({ type: "finish" });
   }, []);
 
+  const dismissDailyLimit = useCallback(() => dispatch({ type: "dismiss-daily-limit" }), []);
+
   // Checking your own names runs alongside a search instead of cancelling it.
   const checkOwn = useCallback(async (names: string[], tlds: Tld[]) => {
     ownAbort.current?.abort();
@@ -181,7 +201,7 @@ export const useNameSearch = () => {
     }
   }, []);
 
-  return { ...state, search, more, stop, checkOwn };
+  return { ...state, search, more, stop, checkOwn, dismissDailyLimit };
 };
 
 // 0..1 for the loading bar. The first fifth covers the wait for the first name (the bar

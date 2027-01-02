@@ -1,5 +1,24 @@
 import { describe, expect, it } from "vitest";
-import { clientAddress, createRateLimiter, limitKey } from "./rate-limit.ts";
+import { clientAddress, createDailyLimiter, createRateLimiter, limitKey } from "./rate-limit.ts";
+
+describe("createDailyLimiter", () => {
+  it("allows a number of requests per day per key, then resets at the next UTC day", () => {
+    let now = 0;
+    const take = createDailyLimiter(2, () => now);
+    expect(take("a")).toEqual({ ok: true });
+    now = 18 * 60 * 60_000;
+    expect(take("a")).toEqual({ ok: true });
+    expect(take("a")).toEqual({ ok: false, retryAfterSeconds: 6 * 60 * 60 });
+    expect(take("b")).toEqual({ ok: true });
+    now = 24 * 60 * 60_000;
+    expect(take("a")).toEqual({ ok: true });
+  });
+
+  it("is off at 0", () => {
+    const take = createDailyLimiter(0);
+    for (let i = 0; i < 10; i++) expect(take("a")).toEqual({ ok: true });
+  });
+});
 
 describe("createRateLimiter", () => {
   it("allows a number of requests per hour per key, then says when to come back", () => {

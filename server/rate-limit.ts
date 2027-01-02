@@ -1,12 +1,13 @@
 import { isIPv6 } from "node:net";
 
-// Sliding one-hour window per client. Every search costs an OpenAI call, so a
-// public deploy needs a ceiling; in-memory is enough for a single process.
+// Ceilings for a public deploy, per client. In-memory is enough for a single process.
 
 const WINDOW_MS = 60 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 export type RateLimiter = (key: string) => { ok: true } | { ok: false; retryAfterSeconds: number };
 
+// Sliding one-hour window.
 export const createRateLimiter = (perHour: number, now: () => number = Date.now): RateLimiter => {
   const hits = new Map<string, number[]>();
 
@@ -24,6 +25,27 @@ export const createRateLimiter = (perHour: number, now: () => number = Date.now)
     hits.set(key, recent);
     if (hits.size > 10_000) {
       for (const [k, times] of hits) if (times.at(-1)! <= time - WINDOW_MS) hits.delete(k);
+    }
+    return { ok: true };
+  };
+};
+
+// Calendar-day (UTC) allowance, for generated searches: each one costs an OpenAI call.
+export const createDailyLimiter = (perDay: number, now: () => number = Date.now): RateLimiter => {
+  const hits = new Map<string, { day: number; count: number }>();
+
+  return (key) => {
+    if (perDay <= 0) return { ok: true };
+    const time = now();
+    const day = Math.floor(time / DAY_MS);
+    const previous = hits.get(key);
+    const count = previous?.day === day ? previous.count : 0;
+
+    if (count >= perDay) return { ok: false, retryAfterSeconds: Math.ceil(((day + 1) * DAY_MS - time) / 1000) };
+
+    hits.set(key, { day, count: count + 1 });
+    if (hits.size > 10_000) {
+      for (const [k, entry] of hits) if (entry.day < day) hits.delete(k);
     }
     return { ok: true };
   };

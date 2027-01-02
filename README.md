@@ -45,8 +45,8 @@ docker compose up --build     # http://127.0.0.1:8088, localhost only
 | `OPENAI_API_KEY`    | —            | Without it, names are canned (demo mode)                |
 | `OPENAI_MODEL`      | `gpt-6-luna` | Any model that supports structured outputs              |
 | `PORT` / `HOST`     | `5000` / `127.0.0.1` | The Docker image sets `HOST=0.0.0.0`            |
-| `SEARCHES_PER_HOUR` | `30`         | Per client IP (IPv6: per /64); `0` turns the limit off  |
-| `CHECKS_PER_HOUR`   | `120`        | The same, for checking your own names                   |
+| `SEARCHES_PER_DAY`  | `5`          | Generated searches per client IP (IPv6: per /64) per UTC day; `0` turns the limit off |
+| `CHECKS_PER_HOUR`   | `120`        | The same per hour, for checking your own names          |
 | `TRUST_PROXY`       | `0`          | Proxies to trust `X-Forwarded-For` from; compose sets 1 |
 
 ## Checks

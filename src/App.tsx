@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { HealthResponse } from "../shared/domain.ts";
 import { getHealth } from "./api.ts";
 import { Results, StarIcon } from "./components/Results.tsx";
+import { DailyLimitDialog } from "./components/DailyLimitDialog.tsx";
 import { SavedDialog } from "./components/SavedDialog.tsx";
 import { SearchForm } from "./components/SearchForm.tsx";
 import { LoadBar } from "./components/Spinner.tsx";
@@ -108,6 +109,7 @@ export const App = () => {
         onClose={() => setSavedOpen(false)}
         onRemove={saved.remove}
       />
+      <DailyLimitDialog open={names.dailyLimitReached} onClose={names.dismissDailyLimit} />
     </div>
   );
 };
